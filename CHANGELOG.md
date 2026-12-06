@@ -5,6 +5,28 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed
+- **A parameter named `self` or `cls` on a `@staticmethod` is an ordinary
+  parameter.** Both `validate` and `generate` used to treat it as the bound
+  instance and dropped its documentation, so `generate` deleted an author's
+  description and `validate` then reported nothing. Ordinary and class methods
+  are unchanged. The shared helper is now `get_documented_parameters`
+  (replacing `exclude_self_cls`).
+- **`validate` now recognises `raise errors.ConfigError(...)`.** It missed a
+  raise through a module attribute that `generate` already documented, so the
+  "no Raises section" warning appeared only for the bare form. It also now
+  agrees with `generate` about what a raise names: `raise err` (an instance
+  already built) is no longer reported as raising "err", a warning `generate`
+  could never clear.
+
+### Added
+- **`validate` reports a documented type that contradicts the annotation**
+  (warning, category `types`), for parameters and for the return value, as the
+  README's "Type Consistency" check describes. Equivalent spellings agree
+  (`List[int]` and `list[int]`, `Optional[int]` and `int | None`,
+  `int, optional`). A type it cannot read, and generators' `Yields:`, are
+  skipped rather than guessed at.
+
 ### Changed
 - **Development tooling:** Ruff replaces Black and flake8 for formatting and
   linting (adding import sorting and bugbear checks), and mypy now

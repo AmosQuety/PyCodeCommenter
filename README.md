@@ -505,6 +505,10 @@ Full documentation: **[https://amosquety.github.io/PyCodeCommenter/](https://amo
 
 - Python 2.x is not supported (EOL).
 - `match` statements (Python 3.10+) have basic support.
+- Checks that read a function's signature work on the AST of one function at a time, with no data-flow analysis:
+  - A leading `self` or `cls` is treated as the bound instance or class for every function except a `@staticmethod`, including a plain module-level function.
+  - `raise ValueError(...)` and `raise errors.ConfigError` are read as raising that class. A raise of an already-built instance (`raise err`) or a bare re-raise names no class, so it is neither documented by `generate` nor required by `validate`.
+  - `validate` compares a documented return type with the annotation only when the documented type is a built-in, a `typing` name, or a subscripted or `|` type. Parameter types are always compared. A type it cannot read is skipped, not reported.
 - Without `--ai-draft`, prose that can't be extracted from the AST (what a parameter or function *means*, as opposed to its name/type/default) is a marked placeholder, `TODO(pycodecommenter): describe`, for a human to fill in. With `--ai-draft`, it is an AI draft labelled `(AI-drafted, unreviewed)` — still to be reviewed, never presented as finished documentation.
 
 ---
