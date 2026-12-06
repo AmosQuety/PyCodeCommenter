@@ -71,8 +71,7 @@ try:
         infer_description,
     )
     from .param_utils import (
-        exclude_self_cls,
-        get_all_parameters,
+        get_documented_parameters,
         walk_own_scope,
         walk_skipping_nested_classes,
     )
@@ -119,8 +118,7 @@ except (ImportError, ValueError):
         infer_description,
     )
     from param_utils import (
-        exclude_self_cls,
-        get_all_parameters,
+        get_documented_parameters,
         walk_own_scope,
         walk_skipping_nested_classes,
     )
@@ -954,7 +952,7 @@ class PyCodeCommenter:
         Returns:
             list: An ``ArgEntry`` for each parameter except ``self`` and ``cls``.
         """
-        all_params = exclude_self_cls(get_all_parameters(func_node))
+        all_params = get_documented_parameters(func_node)
         sibling_params = [p.name for p in all_params]
         entries = []
         for param in all_params:
@@ -1002,9 +1000,7 @@ class PyCodeCommenter:
         Returns:
             int: How many entries are dropped.
         """
-        current = {
-            p.display_name for p in exclude_self_cls(get_all_parameters(func_node))
-        }
+        current = {p.display_name for p in get_documented_parameters(func_node)}
         return sum(
             name not in current and _is_carried_forward(text)
             for name, text in parsed_info.get("params", {}).items()
@@ -1403,7 +1399,7 @@ class PyCodeCommenter:
                 # self.<name>; one merely passed on (e.g. to super()) is not.
                 stored = _names_assigned_to_self(item)
                 param_types = {}
-                for param in exclude_self_cls(get_all_parameters(item)):
+                for param in get_documented_parameters(item):
                     param_types[param.name] = self._infer_param_type(param)
                     if param.name in stored:
                         attributes[param.name] = param_types[param.name]
@@ -1713,7 +1709,7 @@ class PyCodeCommenter:
         Returns:
             FunctionContext: The gathered facts.
         """
-        all_params = exclude_self_cls(get_all_parameters(func_node))
+        all_params = get_documented_parameters(func_node)
         parameters = [
             ParameterFact(
                 name=param.display_name,

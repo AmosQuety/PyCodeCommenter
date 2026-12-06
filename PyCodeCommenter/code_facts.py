@@ -46,7 +46,7 @@ def raise_sites(func_node: FunctionNode) -> Dict[str, List[ast.Raise]]:
     ]
     sites: Dict[str, List[ast.Raise]] = {}
     for node in sorted(raises, key=lambda n: (n.lineno, n.col_offset)):
-        name = _raised_class_name(cast(ast.expr, node.exc))
+        name = raised_class_name(cast(ast.expr, node.exc))
         if name is not None:
             sites.setdefault(name, []).append(node)
     return sites
@@ -56,7 +56,7 @@ def raise_sites(func_node: FunctionNode) -> Dict[str, List[ast.Raise]]:
 _EXCEPTION_CLASS_NAME = re.compile(r"^[A-Z]\w*(Error|Exception|Warning)$")
 
 
-def _raised_class_name(exc: ast.expr) -> Optional[str]:
+def raised_class_name(exc: ast.expr) -> Optional[str]:
     """Get the exception class a ``raise`` names.
 
     Args:

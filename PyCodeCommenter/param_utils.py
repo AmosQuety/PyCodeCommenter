@@ -161,20 +161,40 @@ def get_all_parameters(func_node: FunctionNode) -> List[Parameter]:
     return params
 
 
-def exclude_self_cls(params: List[Parameter]) -> List[Parameter]:
-    """Strips a leading ``self``/``cls`` parameter, if present.
-
-    Matches the existing self/cls heuristic used across the codebase: only
-    the first parameter is ever considered, and only when it's positional.
+def _is_static_method(func_node: FunctionNode) -> bool:
+    """Says whether *func_node* is decorated with ``@staticmethod``.
 
     Args:
-        params (List[Parameter]): Parameters as returned by
-            ``get_all_parameters``.
+        func_node (FunctionNode): The function (or async function) node.
 
     Returns:
-        List[Parameter]: *params* with a leading self/cls dropped, unchanged
-            otherwise.
+        bool: ``True`` for ``@staticmethod`` and ``@<module>.staticmethod``.
     """
+    for decorator in func_node.decorator_list:
+        if isinstance(decorator, ast.Name) and decorator.id == "staticmethod":
+            return True
+        if isinstance(decorator, ast.Attribute) and decorator.attr == "staticmethod":
+            return True
+    return False
+
+
+def get_documented_parameters(func_node: FunctionNode) -> List[Parameter]:
+    """Returns the parameters a docstring's ``Args:`` section should cover.
+
+    A leading positional ``self``/``cls`` is the implicitly bound instance or
+    class and is left out, except on a ``@staticmethod``, where nothing is
+    bound and a parameter with that name is an ordinary one.
+
+    Args:
+        func_node (FunctionNode): The function (or async function) node.
+
+    Returns:
+        List[Parameter]: The parameters, as ``get_all_parameters`` returns
+            them, minus an implicitly bound first parameter.
+    """
+    params = get_all_parameters(func_node)
+    if _is_static_method(func_node):
+        return params
     if (
         params
         and params[0].kind == "positional"
