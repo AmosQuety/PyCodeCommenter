@@ -33,6 +33,9 @@ class DocstringParser:
         attributes (Dict[str, str]): Attribute descriptions, by name.
         attribute_types (Dict[str, str]): Attribute types, by name, where declared.
         methods (str): The body of a ``Methods:`` section, kept verbatim.
+        extra_sections (List[Tuple[str, str]]): Google ``Note``, ``Notes``,
+            ``Example`` and ``Examples`` sections as (header, body) pairs, in
+            source order, kept verbatim.
     """
 
     # A NumPy-style section header (Parameters/Returns/Raises) immediately
@@ -52,7 +55,8 @@ class DocstringParser:
     # Args:/etc with no blank line doesn't swallow the header into the
     # summary text).
     _GOOGLE_HEADER_RE = re.compile(
-        r"^\s*(Args|Returns|Yields|Raises|Attributes|Methods):\s*$"
+        r"^\s*(Args|Returns|Yields|Raises|Attributes|Methods"
+        r"|Notes?|Examples?):\s*$"
     )
     _SPHINX_FIELD_RE = re.compile(
         r"^\s*:(param|type|returns?|rtype|raises?|yields?|ivar|vartype)\b"
@@ -88,6 +92,8 @@ class DocstringParser:
         # Kept verbatim: Methods: is not a section the generator produces,
         # so there is nothing to merge -- only author text to carry forward.
         self.methods = ""
+        # Same for Note/Example sections: nothing to merge, only to keep.
+        self.extra_sections = []  # type: List[Tuple[str, str]]
 
         if self.raw_docstring:
             self.parse()
@@ -208,7 +214,9 @@ class DocstringParser:
         """
         # Split by sections, allowing headers to be at the start or after a newline
         sections = re.split(
-            r"(?m)^ *(Args|Returns|Yields|Raises|Attributes|Methods):$", content
+            r"(?m)^ *(Args|Returns|Yields|Raises|Attributes|Methods"
+            r"|Notes?|Examples?):$",
+            content,
         )
 
         # If the first part doesn't match a header, it's the description
@@ -233,6 +241,8 @@ class DocstringParser:
                 self.attributes, self.attribute_types = self._parse_google_entries(body)
             elif header == "Methods":
                 self.methods = body.strip("\n").rstrip()
+            else:
+                self.extra_sections.append((header, body.strip("\n").rstrip()))
 
     def _parse_google_entries(self, body: str) -> Tuple[Dict[str, str], Dict[str, str]]:
         """Parses the "name (type): description" entries of a Google-style
@@ -407,7 +417,7 @@ class DocstringParser:
         Returns:
             Dict[str, Any]: The keys ``summary``, ``description``, ``params``,
             ``param_types``, ``returns``, ``raises``, ``attributes``,
-            ``attribute_types``, ``methods`` and ``style``.
+            ``attribute_types``, ``methods``, ``extra_sections`` and ``style``.
         """
         return {
             "summary": self.summary,
@@ -419,5 +429,6 @@ class DocstringParser:
             "attributes": self.attributes,
             "attribute_types": self.attribute_types,
             "methods": self.methods,
+            "extra_sections": self.extra_sections,
             "style": self.style,
         }

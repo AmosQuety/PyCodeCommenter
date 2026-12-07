@@ -711,6 +711,7 @@ class PyCodeCommenter:
             dropped=self._dropped_entries(func_node, parsed_info),
             returns=self._returns_entry(func_node, parsed_info),
             raises=self._raises_entries(func_node, parsed_info.get("raises", {})),
+            extra_sections=list(parsed_info.get("extra_sections", [])),
         )
         self._fill_gaps_with_provider(func_node, doc)
         return doc
@@ -1176,13 +1177,17 @@ class PyCodeCommenter:
             return_type (str): The function's return type.
 
         Returns:
-            str: The description without a leading type, or unchanged if the
-            text before the first colon is not a type.
+            str: The description without a leading type, or unchanged if there
+            is no text before the first colon or it is not a type.
         """
         if ":" not in description:
             return description
         prefix, rest = description.split(":", 1)
         prefix_clean = prefix.strip()
+        if not prefix_clean:
+            # Text opening with a colon (a Sphinx role such as
+            # ":class:`str`") has no type before it to remove.
+            return description
         if (
             prefix_clean == return_type
             or " " not in prefix_clean
