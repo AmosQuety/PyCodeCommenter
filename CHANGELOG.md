@@ -19,6 +19,28 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   already built) is no longer reported as raising "err", a warning `generate`
   could never clear.
 
+- **`generate` no longer states a condition that an earlier `return` makes
+  wrong.** With `if skip: return` above `if flag: raise ValueError()`, it wrote
+  "If `flag`", although the exception needs `not skip and flag`. The same
+  early `return` stopped a boolean function being described as "True if `expr`,
+  otherwise False" when it can also return `None`. Both keep the
+  `TODO(pycodecommenter)` marker instead.
+- **A generator annotated `Iterator[int]`, `Iterable[int]`, `Generator[int, ...]`
+  (or the async forms) now documents `int` under `Yields:`**, not the iterator
+  type. An annotation that names no item type is ignored and the type is
+  inferred from the `yield` statements.
+- **A return description that opens with a Sphinx role is kept as written.**
+  `` :class:`str` text `` used to become `` str: class:`str` text ``.
+- **`Note:`, `Notes:`, `Example:` and `Examples:` sections after `Args:` are
+  kept**, as their own sections after the generated ones, instead of being
+  merged into the last parameter's description and deleted.
+- **`None` outputs are treated alike.** A bare `return`/`yield` and an explicit
+  `return None`/`yield None` give the same result in `generate` (`None.`, never
+  an unresolved `NoneType` description) and in `validate` (neither asks for a
+  Returns or Yields section). A generator that yields a value without a
+  `Yields:` section is now told to add a `Yields:` section, not a `Returns:`
+  one.
+
 ### Added
 - **`validate` reports a documented type that contradicts the annotation**
   (warning, category `types`), for parameters and for the return value, as the

@@ -508,6 +508,8 @@ Full documentation: **[https://amosquety.github.io/PyCodeCommenter/](https://amo
 - Checks that read a function's signature work on the AST of one function at a time, with no data-flow analysis:
   - A leading `self` or `cls` is treated as the bound instance or class for every function except a `@staticmethod`, including a plain module-level function.
   - `raise ValueError(...)` and `raise errors.ConfigError` are read as raising that class. A raise of an already-built instance (`raise err`) or a bare re-raise names no class, so it is neither documented by `generate` nor required by `validate`.
+  - A `raise` or a boolean `return` that an earlier `return` can pre-empt keeps its `TODO(pycodecommenter)` marker: the generator states a condition only when no earlier `return` can end the function first. An earlier `raise` is not treated this way, so `if a: raise X` above `if b: raise Y` still reads "If `b`" for `Y`: leading guard clauses are the usual way to validate input.
+  - A bare `return`/`yield` and `return None`/`yield None` are the same to both tools: there is no value to document.
   - `validate` compares a documented return type with the annotation only when the documented type is a built-in, a `typing` name, or a subscripted or `|` type. Parameter types are always compared. A type it cannot read is skipped, not reported.
 - Without `--ai-draft`, prose that can't be extracted from the AST (what a parameter or function *means*, as opposed to its name/type/default) is a marked placeholder, `TODO(pycodecommenter): describe`, for a human to fill in. With `--ai-draft`, it is an AI draft labelled `(AI-drafted, unreviewed)` — still to be reviewed, never presented as finished documentation.
 
