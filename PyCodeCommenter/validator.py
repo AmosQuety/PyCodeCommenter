@@ -28,6 +28,7 @@ try:
     from .inference import AI_DRAFT_MARKER
     from .param_utils import (
         get_documented_parameters,
+        hands_back_value,
         walk_own_scope,
     )
     from .type_compare import types_agree
@@ -37,6 +38,7 @@ except (ImportError, ValueError):
     from inference import AI_DRAFT_MARKER
     from param_utils import (
         get_documented_parameters,
+        hands_back_value,
         walk_own_scope,
     )
     from type_compare import types_agree
@@ -890,6 +892,40 @@ class DocstringValidator:
 
         return issues
 
+    @staticmethod
+    def _missing_output_section_issue(
+        func_node: Union[ast.FunctionDef, ast.AsyncFunctionDef], location: str
+    ) -> ValidationIssue:
+        """Build the warning for a function that hands back a value undocumented.
+
+        A generator is told to add a ``Yields`` section, any other function a
+        ``Returns`` section.
+
+        Args:
+            func_node (Union[ast.FunctionDef, ast.AsyncFunctionDef]): The function node.
+            location (str): The location string for the issue.
+
+        Returns:
+            ValidationIssue: The warning.
+        """
+        is_generator = any(
+            isinstance(node, (ast.Yield, ast.YieldFrom))
+            for node in walk_own_scope(func_node)
+        )
+        if is_generator:
+            message = "Function yields a value but has no Yields section in docstring"
+            suggestion = "Add a Yields section documenting the yielded value"
+        else:
+            message = "Function returns a value but has no Returns section in docstring"
+            suggestion = "Add a Returns section documenting the return value"
+        return ValidationIssue(
+            severity=Severity.WARNING,
+            category="returns",
+            location=location,
+            message=message,
+            suggestion=suggestion,
+        )
+
     def check_return_documentation(
         self,
         func_node: Union[ast.FunctionDef, ast.AsyncFunctionDef],
@@ -917,13 +953,13 @@ class DocstringValidator:
         # the same `returns` field; see its _parse_google). walk_own_scope
         # (not ast.walk) so one inside a nested def isn't misattributed to
         # this function.
-        has_output_value = False
-        for node in walk_own_scope(func_node):
-            if (isinstance(node, ast.Return) and node.value is not None) or (
-                isinstance(node, (ast.Yield, ast.YieldFrom)) and node.value is not None
-            ):
-                has_output_value = True
-                break
+        # A bare `return`/`yield` and an explicit `None` both hand back
+        # nothing, so neither counts (see param_utils.hands_back_value).
+        has_output_value = any(
+            isinstance(node, (ast.Return, ast.Yield, ast.YieldFrom))
+            and hands_back_value(node)
+            for node in walk_own_scope(func_node)
+        )
 
         # The tool's own generated convention for "no output value" is a
         # literal "None." sentence (commenter.py's `Returns:\n    None.\n`)
@@ -936,18 +972,7 @@ class DocstringValidator:
 
         # Check consistency
         if has_output_value and not parser.returns:
-            issues.append(
-                ValidationIssue(
-                    severity=Severity.WARNING,
-                    category="returns",
-                    location=location,
-                    message=(
-                        "Function returns a value but has no Returns section "
-                        "in docstring"
-                    ),
-                    suggestion="Add a Returns section documenting the return value",
-                )
-            )
+            issues.append(self._missing_output_section_issue(func_node, location))
         elif (
             not has_output_value
             and documents_output_value

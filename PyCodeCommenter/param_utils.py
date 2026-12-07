@@ -65,6 +65,25 @@ def walk_own_scope(node: ast.AST) -> Iterator[ast.AST]:
     return _walk_until(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
 
 
+def hands_back_value(node: ast.AST) -> bool:
+    """Say whether a ``return`` or ``yield`` gives the caller a real value.
+
+    A bare ``return``/``yield`` and ``return None``/``yield None`` all hand
+    back ``None``, so the generator and the validator treat them alike: there
+    is no value to describe.
+
+    Args:
+        node (ast.AST): A ``Return``, ``Yield`` or ``YieldFrom`` node.
+
+    Returns:
+        bool: ``False`` for a bare statement or an explicit ``None``.
+    """
+    value = getattr(node, "value", None)
+    if value is None:
+        return False
+    return not (isinstance(value, ast.Constant) and value.value is None)
+
+
 def walk_skipping_nested_classes(node: ast.AST) -> Iterator[ast.AST]:
     """Yields every descendant of *node* without crossing into a nested
     class's body -- but *does* descend into nested functions/closures.

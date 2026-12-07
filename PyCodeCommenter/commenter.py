@@ -72,6 +72,7 @@ try:
     )
     from .param_utils import (
         get_documented_parameters,
+        hands_back_value,
         walk_own_scope,
         walk_skipping_nested_classes,
     )
@@ -119,6 +120,7 @@ except (ImportError, ValueError):
     )
     from param_utils import (
         get_documented_parameters,
+        hands_back_value,
         walk_own_scope,
         walk_skipping_nested_classes,
     )
@@ -146,6 +148,18 @@ _DOCSTRING_LITERAL_RE = re.compile(
 
 # Longest default shown as written; a longer one is left out of the line.
 _MAX_DEFAULT_CHARS = 40
+
+# Annotations whose first type argument is the type a generator yields.
+_ITERATOR_ANNOTATIONS = frozenset(
+    {
+        "Iterator",
+        "Iterable",
+        "Generator",
+        "AsyncIterator",
+        "AsyncIterable",
+        "AsyncGenerator",
+    }
+)
 
 
 def _names_assigned_to_self(init_node: ast.AST) -> Set[str]:
@@ -1587,6 +1601,32 @@ class PyCodeCommenter:
             for node in walk_own_scope(func_node)
         )
 
+    def _yielded_type_from_annotation(self, annotation: ast.expr) -> Optional[str]:
+        """Read the item type out of a generator's return annotation.
+
+        ``Iterator[int]``, ``Iterable[int]`` and ``Generator[int, None, None]``
+        (and their async forms, plain or qualified) all yield ``int``: the
+        annotation describes the iterator, not what it produces.
+
+        Args:
+            annotation (ast.expr): The function's return annotation.
+
+        Returns:
+            Optional[str]: The item type, or ``None`` if the annotation is not
+            a subscripted iterator type that names one.
+        """
+        if not isinstance(annotation, ast.Subscript):
+            return None
+        container = annotation.value
+        name = container.attr if isinstance(container, ast.Attribute) else None
+        if isinstance(container, ast.Name):
+            name = container.id
+        if name not in _ITERATOR_ANNOTATIONS:
+            return None
+        index = annotation.slice
+        item = index.elts[0] if isinstance(index, ast.Tuple) and index.elts else index
+        return self.type_analyzer.get_annotation_type(item)
+
     def _get_return_type(
         self,
         func_node: Union[ast.FunctionDef, ast.AsyncFunctionDef],
@@ -1607,23 +1647,25 @@ class PyCodeCommenter:
         Returns:
             str: The inferred return (or yield) type.
         """
+        is_generator = self._is_generator(func_node)
         if func_node.returns:
-            return self.type_analyzer.get_annotation_type(func_node.returns)
+            if not is_generator:
+                return self.type_analyzer.get_annotation_type(func_node.returns)
+            yielded = self._yielded_type_from_annotation(func_node.returns)
+            if yielded is not None:
+                return yielded
+            # An annotation that doesn't name its item type says nothing
+            # reliable about what is yielded: infer it from the yields.
 
-        value_nodes: List[Union[ast.Yield, ast.YieldFrom, ast.Return]]
-        if self._is_generator(func_node):
-            value_nodes = [
-                node
-                for node in walk_own_scope(func_node)
-                if isinstance(node, (ast.Yield, ast.YieldFrom))
-                and node.value is not None
-            ]
-        else:
-            value_nodes = [
-                node
-                for node in walk_own_scope(func_node)
-                if isinstance(node, ast.Return) and node.value is not None
-            ]
+        # A bare or explicit-None return/yield hands back nothing to type.
+        value_nodes: List[Union[ast.Yield, ast.YieldFrom, ast.Return]] = [
+            node
+            for node in walk_own_scope(func_node)
+            if isinstance(
+                node, (ast.Yield, ast.YieldFrom) if is_generator else ast.Return
+            )
+            and hands_back_value(node)
+        ]
 
         value_types = {
             self._infer_expr_type(node.value, local_types) for node in value_nodes
