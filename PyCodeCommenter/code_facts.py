@@ -11,7 +11,7 @@ preferred over plausible-sounding text.
 import ast
 import builtins
 import re
-from typing import Dict, List, Optional, cast
+from typing import Dict, List, Optional, Sequence, cast
 
 try:
     from .param_utils import FunctionNode, walk_own_scope
@@ -99,7 +99,9 @@ def describe_raise_condition(
     function body: an ``if`` (not an ``elif``), an ``except`` clause, or an
     unconditional ``raise`` in a function with no ``return``. Anything
     nested deeper depends on outer conditions or loop variables that one
-    clause can't capture.
+    clause can't capture, and so does a raise that an earlier ``return`` may
+    pre-empt (``if skip: return`` above ``if flag: raise ...`` raises when
+    ``flag`` and not ``skip``).
 
     Args:
         func_node (FunctionNode): The function the raise statements belong to.
@@ -133,17 +135,22 @@ def describe_bool_return(func_node: FunctionNode) -> Optional[str]:
 
     Returns:
         Optional[str]: ``"True if `expr`, otherwise False."``, or ``None``
-        when there is more than one return path (no single expression
-        describes the result) or the expression is a bare literal.
+        when there is more than one ``return`` (a bare one included, since
+        no single expression then describes the result) or the expression is
+        a bare literal.
     """
+    # Every return counts, a bare one included: it hands back None, so a
+    # single expression no longer describes everything the function returns.
     returns = [
-        node
-        for node in walk_own_scope(func_node)
-        if isinstance(node, ast.Return) and node.value is not None
+        node for node in walk_own_scope(func_node) if isinstance(node, ast.Return)
     ]
-    if len(returns) != 1 or isinstance(returns[0].value, ast.Constant):
+    if (
+        len(returns) != 1
+        or returns[0].value is None
+        or isinstance(returns[0].value, ast.Constant)
+    ):
         return None
-    returned = _without_bool_wrapper(cast(ast.expr, returns[0].value))
+    returned = _without_bool_wrapper(returns[0].value)
     if isinstance(returned, ast.Constant):
         return None
     expression = _short_source(returned)
@@ -203,17 +210,55 @@ def _site_condition(
     # the previous branch's orelse and inherits its negated condition.
     if isinstance(parent, ast.If) and parent in func_node.body:
         test = _short_source(parent.test)
-        if test is None:
+        in_body = raise_node in parent.body
+        other_branch = [] if in_body else parent.body
+        if test is None or _returns_before(func_node, raise_node, other_branch):
             return None
-        return f"If `{test}`" if raise_node in parent.body else f"If `{test}` is false"
+        return f"If `{test}`" if in_body else f"If `{test}` is false"
 
     if isinstance(parent, ast.ExceptHandler) and parents.get(parent) in func_node.body:
         caught = _caught_names(parent.type)
         if caught is None:
             return None
+        attempt = cast(ast.Try, parents[parent])
+        not_this_path = attempt.body + [h for h in attempt.handlers if h is not parent]
+        if _returns_before(func_node, raise_node, not_this_path):
+            return None
         return "If " + " or ".join(f"`{name}`" for name in caught) + " occurs"
 
     return None
+
+
+def _returns_before(
+    func_node: FunctionNode, raise_node: ast.Raise, ignored: Sequence[ast.AST]
+) -> bool:
+    """Say whether a ``return`` can end the function before a raise is reached.
+
+    The raise then happens only if that earlier ``return`` was not taken, so
+    the condition guarding the raise alone would be wrong. Statements in
+    ``ignored`` are the paths that never lead to the raise (the other branch
+    of an ``if``, the ``try`` body in front of an ``except`` clause).
+
+    An earlier ``raise`` is deliberately not counted: a leading guard such as
+    ``if a: raise X`` above ``if b: raise Y`` is the usual way to validate
+    input, and "If `b`" is how that reads in a docstring.
+
+    Args:
+        func_node (FunctionNode): The function containing the raise.
+        raise_node (ast.Raise): The raise statement.
+        ignored (Sequence[ast.AST]): Nodes whose ``return`` does not matter.
+
+    Returns:
+        bool: ``True`` if a ``return`` precedes the raise on a path that can
+        reach it.
+    """
+    skipped = {node for stmt in ignored for node in ast.walk(stmt)}
+    return any(
+        isinstance(node, ast.Return)
+        and node.lineno < raise_node.lineno
+        and node not in skipped
+        for node in walk_own_scope(func_node)
+    )
 
 
 def _caught_names(type_node: Optional[ast.expr]) -> Optional[List[str]]:
