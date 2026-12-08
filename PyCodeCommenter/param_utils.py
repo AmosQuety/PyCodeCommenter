@@ -38,6 +38,24 @@ def _walk_until(node: ast.AST, boundary_types: tuple) -> Iterator[ast.AST]:
         stack.extend(ast.iter_child_nodes(child))
 
 
+def is_generator_function(func_node: ast.AST) -> bool:
+    """Tells whether a function is a generator.
+
+    Only a ``yield`` in the function's own body counts, not one in a nested
+    ``def``.
+
+    Args:
+        func_node (ast.AST): The function node.
+
+    Returns:
+        bool: True if the function's own body contains a ``yield``.
+    """
+    return any(
+        isinstance(node, (ast.Yield, ast.YieldFrom))
+        for node in walk_own_scope(func_node)
+    )
+
+
 def walk_own_scope(node: ast.AST) -> Iterator[ast.AST]:
     """Yields every descendant of *node* without crossing into a nested
     function/class scope.

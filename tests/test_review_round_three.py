@@ -5,6 +5,7 @@ return description, and the ``types`` check naming ``Yields`` for generators.
 """
 
 from PyCodeCommenter import PyCodeCommenter
+from PyCodeCommenter.validator import DocstringValidator
 
 
 def _generate(code):
@@ -66,3 +67,17 @@ def test_a_return_type_prefix_is_still_removed():
     )
     assert "int: the count." in _generate(code)
     assert "int: int:" not in _generate(code)
+
+
+def test_the_types_check_asks_a_generator_for_yields_not_returns():
+    code = (
+        "from collections.abc import Iterator\n\n"
+        "def annotated() -> Iterator[int]:\n"
+        '    """Yield the sample values."""\n'
+        "    yield 2\n"
+    )
+    report = DocstringValidator(code_string=code).validate_all()
+    messages = [i.message for i in report.issues]
+
+    assert not any("no Returns section" in m for m in messages)
+    assert sum("no Yields section" in m for m in messages) == 2

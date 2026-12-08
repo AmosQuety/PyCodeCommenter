@@ -32,6 +32,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   one line, like any other continuation).
 - **A `Returns:` body that opens with `Note:`, `Example:`, `Warning:` and the
   like keeps that word.** It was removed as if it were a return type.
+- **`validate` asks a generator for `Yields:` in both checks.** The `types`
+  check still said "no Returns section" for `-> Iterator[int]` while the
+  `returns` check correctly asked for `Yields:`.
 - **A generator annotated `Iterator[int]`, `Iterable[int]`, `Generator[int, ...]`
   (or the async forms) now documents `int` under `Yields:`**, not the iterator
   type. An annotation that names no item type is ignored and the type is

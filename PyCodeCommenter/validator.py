@@ -29,6 +29,7 @@ try:
     from .param_utils import (
         get_documented_parameters,
         hands_back_value,
+        is_generator_function,
         walk_own_scope,
     )
     from .type_compare import types_agree
@@ -39,6 +40,7 @@ except (ImportError, ValueError):
     from param_utils import (
         get_documented_parameters,
         hands_back_value,
+        is_generator_function,
         walk_own_scope,
     )
     from type_compare import types_agree
@@ -708,6 +710,7 @@ class DocstringValidator:
             )
             # A `-> None` function returns nothing worth documenting.
             if not parser.returns and return_type_hint != "None":
+                section = "Yields" if is_generator_function(func_node) else "Returns"
                 issues.append(
                     ValidationIssue(
                         severity=Severity.WARNING,
@@ -715,9 +718,9 @@ class DocstringValidator:
                         location=location,
                         message=(
                             f"Function has return type hint '{return_type_hint}' "
-                            "but no Returns section in docstring"
+                            f"but no {section} section in docstring"
                         ),
-                        suggestion="Add a Returns section documenting the return value",
+                        suggestion=f"Add a {section} section documenting the value",
                     )
                 )
 
@@ -802,10 +805,7 @@ class DocstringValidator:
             List[ValidationIssue]: A single warning, or an empty list.
         """
         documented = _documented_return_type(parser.returns)
-        is_generator = any(
-            isinstance(node, (ast.Yield, ast.YieldFrom))
-            for node in walk_own_scope(func_node)
-        )
+        is_generator = is_generator_function(func_node)
         if not func_node.returns or documented is None or is_generator:
             return []
         annotated = ast.unparse(func_node.returns)
@@ -908,11 +908,7 @@ class DocstringValidator:
         Returns:
             ValidationIssue: The warning.
         """
-        is_generator = any(
-            isinstance(node, (ast.Yield, ast.YieldFrom))
-            for node in walk_own_scope(func_node)
-        )
-        if is_generator:
+        if is_generator_function(func_node):
             message = "Function yields a value but has no Yields section in docstring"
             suggestion = "Add a Yields section documenting the yielded value"
         else:
