@@ -206,18 +206,46 @@ class DocstringParser:
 
         self.description = " ".join(desc_lines).strip()
 
+    _GOOGLE_SECTION_RE = re.compile(
+        r"(?m)^( *)(Args|Returns|Yields|Raises|Attributes|Methods"
+        r"|Notes?|Examples?):$"
+    )
+
+    @classmethod
+    def _split_google_sections(cls, content: str) -> List[str]:
+        """Split Google-style text at its section headings.
+
+        Only a heading at the shallowest indentation found counts as a
+        section boundary. A deeper ``Example:`` or ``Note:`` belongs to the
+        entry it is written under and stays in that entry's text.
+
+        Args:
+            content (str): The docstring text after the summary.
+
+        Returns:
+            List[str]: The text before the first heading, then each heading
+            followed by its body, like ``re.split`` with a capturing group.
+        """
+        found = list(cls._GOOGLE_SECTION_RE.finditer(content))
+        if not found:
+            return [content]
+        section_indent = min(len(match.group(1)) for match in found)
+        headings = [m for m in found if len(m.group(1)) == section_indent]
+
+        parts = [content[: headings[0].start()]]
+        for index, heading in enumerate(headings):
+            is_last = index + 1 == len(headings)
+            body_end = len(content) if is_last else headings[index + 1].start()
+            parts.extend([heading.group(2), content[heading.end() : body_end]])
+        return parts
+
     def _parse_google(self, content: str) -> None:
         """Parse Google style documentation (Args:, Returns:, Yields:).
 
         Args:
             content (str): The docstring text after the summary.
         """
-        # Split by sections, allowing headers to be at the start or after a newline
-        sections = re.split(
-            r"(?m)^ *(Args|Returns|Yields|Raises|Attributes|Methods"
-            r"|Notes?|Examples?):$",
-            content,
-        )
+        sections = self._split_google_sections(content)
 
         # If the first part doesn't match a header, it's the description
         self.description = sections[0].strip()

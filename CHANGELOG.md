@@ -25,6 +25,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   early `return` stopped a boolean function being described as "True if `expr`,
   otherwise False" when it can also return `None`. Both keep the
   `TODO(pycodecommenter)` marker instead.
+- **An indented `Example:` or `Note:` under a parameter stays with that
+  parameter.** `generate` used to read it as a new section and move it below
+  `Returns:`. Only headings at the shallowest indentation in the docstring now
+  start a section; deeper ones are part of the entry above them (joined onto
+  one line, like any other continuation).
 - **A generator annotated `Iterator[int]`, `Iterable[int]`, `Generator[int, ...]`
   (or the async forms) now documents `int` under `Yields:`**, not the iterator
   type. An annotation that names no item type is ignored and the type is
