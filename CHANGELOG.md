@@ -30,6 +30,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `Returns:`. Only headings at the shallowest indentation in the docstring now
   start a section; deeper ones are part of the entry above them (joined onto
   one line, like any other continuation).
+- **A `Returns:` body that opens with `Note:`, `Example:`, `Warning:` and the
+  like keeps that word.** It was removed as if it were a return type.
 - **A generator annotated `Iterator[int]`, `Iterable[int]`, `Generator[int, ...]`
   (or the async forms) now documents `int` under `Yields:`**, not the iterator
   type. An annotation that names no item type is ignored and the type is

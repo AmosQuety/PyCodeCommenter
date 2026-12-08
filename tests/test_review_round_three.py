@@ -41,3 +41,28 @@ def test_a_top_level_example_section_is_still_kept():
         "    return value\n"
     )
     assert "    Example:\n        f(3)" in _generate(code)
+
+
+def test_a_note_opening_a_return_description_is_kept():
+    code = (
+        "def g(x) -> list:\n"
+        '    """Find.\n\n'
+        "    Returns:\n"
+        "        Note: may be empty when nothing matched.\n"
+        '    """\n'
+        "    return []\n"
+    )
+    assert "list: Note: may be empty when nothing matched." in _generate(code)
+
+
+def test_a_return_type_prefix_is_still_removed():
+    code = (
+        "def g(x) -> int:\n"
+        '    """Find.\n\n'
+        "    Returns:\n"
+        "        int: the count.\n"
+        '    """\n'
+        "    return 1\n"
+    )
+    assert "int: the count." in _generate(code)
+    assert "int: int:" not in _generate(code)

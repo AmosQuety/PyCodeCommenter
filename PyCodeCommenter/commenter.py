@@ -148,6 +148,25 @@ _DOCSTRING_LITERAL_RE = re.compile(
 
 # Longest default shown as written; a longer one is left out of the line.
 _MAX_DEFAULT_CHARS = 40
+# Single words that open a note inside a Returns: body, not a return type.
+_ADMONITION_LABELS = frozenset(
+    {
+        "note",
+        "notes",
+        "example",
+        "examples",
+        "warning",
+        "warnings",
+        "todo",
+        "attention",
+        "caution",
+        "danger",
+        "hint",
+        "important",
+        "tip",
+        "deprecated",
+    }
+)
 
 # Annotations whose first type argument is the type a generator yields.
 _ITERATOR_ANNOTATIONS = frozenset(
@@ -1202,12 +1221,11 @@ class PyCodeCommenter:
             # Text opening with a colon (a Sphinx role such as
             # ":class:`str`") has no type before it to remove.
             return description
-        if (
-            prefix_clean == return_type
-            or " " not in prefix_clean
-            or "[" in prefix_clean
-            or "|" in prefix_clean
-        ):
+        if prefix_clean == return_type:
+            return rest.strip()
+        if prefix_clean.lower() in _ADMONITION_LABELS:
+            return description
+        if " " not in prefix_clean or "[" in prefix_clean or "|" in prefix_clean:
             return rest.strip()
         return description
 
