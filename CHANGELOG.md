@@ -27,9 +27,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `TODO(pycodecommenter)` marker instead.
 - **An indented `Example:` or `Note:` under a parameter stays with that
   parameter.** `generate` used to read it as a new section and move it below
-  `Returns:`. Only headings at the shallowest indentation in the docstring now
-  start a section; deeper ones are part of the entry above them (joined onto
-  one line, like any other continuation).
+  `Returns:`. One indented deeper than the entries above it is now part of that
+  entry (joined onto one line, like any other continuation). Headings such as
+  `Returns:` and `Raises:` still start a section when their indentation is off,
+  so their text is not lost.
 - **A `Returns:` body that opens with `Note:`, `Example:`, `Warning:` and the
   like keeps that word.** It was removed as if it were a return type.
 - **`validate` asks a generator for `Yields:` in both checks.** The `types`

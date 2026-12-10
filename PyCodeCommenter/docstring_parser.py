@@ -210,14 +210,16 @@ class DocstringParser:
         r"(?m)^( *)(Args|Returns|Yields|Raises|Attributes|Methods"
         r"|Notes?|Examples?):$"
     )
+    # Free-text sections: the only headings written inside an entry, and the
+    # only bodies that may quote another heading.
+    _FREE_TEXT_HEADINGS = frozenset({"Note", "Notes", "Example", "Examples"})
 
     @classmethod
     def _split_google_sections(cls, content: str) -> List[str]:
         """Split Google-style text at its section headings.
 
-        Only a heading at the shallowest indentation found counts as a
-        section boundary. A deeper ``Example:`` or ``Note:`` belongs to the
-        entry it is written under and stays in that entry's text.
+        A heading starts a section even if its indentation is off by a few
+        spaces, unless it is nested in the section above it.
 
         Args:
             content (str): The docstring text after the summary.
@@ -226,11 +228,13 @@ class DocstringParser:
             List[str]: The text before the first heading, then each heading
             followed by its body, like ``re.split`` with a capturing group.
         """
-        found = list(cls._GOOGLE_SECTION_RE.finditer(content))
-        if not found:
+        headings: List[re.Match[str]] = []
+        for found in cls._GOOGLE_SECTION_RE.finditer(content):
+            if headings and cls._is_nested_heading(content, headings[-1], found):
+                continue
+            headings.append(found)
+        if not headings:
             return [content]
-        section_indent = min(len(match.group(1)) for match in found)
-        headings = [m for m in found if len(m.group(1)) == section_indent]
 
         parts = [content[: headings[0].start()]]
         for index, heading in enumerate(headings):
@@ -238,6 +242,35 @@ class DocstringParser:
             body_end = len(content) if is_last else headings[index + 1].start()
             parts.extend([heading.group(2), content[heading.end() : body_end]])
         return parts
+
+    @classmethod
+    def _is_nested_heading(
+        cls, content: str, section: "re.Match[str]", heading: "re.Match[str]"
+    ) -> bool:
+        """Tell whether a heading is part of the text of the section above it.
+
+        It is when it sits deeper than that section's first line, and either
+        the heading or the section is a ``Note`` or ``Example``. So an
+        ``Example:`` under a parameter stays there, while a ``Returns:``
+        indented one space too far after ``Args:`` is still a section.
+
+        Args:
+            content (str): The text both headings were found in.
+            section (re.Match[str]): The heading of the section still open.
+            heading (re.Match[str]): The heading being classified.
+
+        Returns:
+            bool: True if the heading does not start a new section.
+        """
+        names = {section.group(2), heading.group(2)}
+        if names.isdisjoint(cls._FREE_TEXT_HEADINGS):
+            return False
+        body_lines = content[section.end() : heading.start()].splitlines()
+        first_line = next((line for line in body_lines if line.strip()), None)
+        if first_line is None:
+            return False
+        entry_indent = len(first_line) - len(first_line.lstrip())
+        return len(heading.group(1)) > entry_indent
 
     def _parse_google(self, content: str) -> None:
         """Parse Google style documentation (Args:, Returns:, Yields:).
