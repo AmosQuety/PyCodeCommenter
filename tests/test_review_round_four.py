@@ -61,3 +61,42 @@ def test_a_heading_quoted_inside_an_example_does_not_replace_the_real_one():
 
     assert info["returns"] == "int: The real value."
     assert "int: A sample." in info["extra_sections"][0][1]
+
+
+@pytest.mark.parametrize(
+    "quoted",
+    [
+        "Example:\n    Returns:\n        int: A sample.\n",
+        "Example:\n    >>> f(1)\n    Returns:\n        int: A sample.\n",
+        "Example:\n    Args:\n        value: Sample.\n"
+        "    Returns:\n        int: A sample.\n",
+        "Note:\n    Returns:\n        int: A sample.\n",
+    ],
+    ids=[
+        "heading on the first line",
+        "heading level with the text above",
+        "two quoted headings",
+        "heading on the first line of a note",
+    ],
+)
+def test_a_heading_at_the_body_indent_of_an_example_is_quoted_text(quoted):
+    docstring = (
+        "Compute samples.\n\n"
+        "Args:\n"
+        "    value (int): The input.\n"
+        "Returns:\n"
+        "    int: The real value.\n\n"
+        f"{quoted}"
+    )
+    info = DocstringParser(docstring).get_info()
+
+    assert info["params"]["value"] == "The input."
+    assert info["returns"] == "int: The real value."
+    assert "int: A sample." in info["extra_sections"][0][1]
+
+
+def test_a_heading_one_space_past_an_empty_example_is_a_real_section():
+    docstring = "Compute samples.\n\nExample:\n Returns:\n    int: The real value.\n"
+    info = DocstringParser(docstring).get_info()
+
+    assert info["returns"] == "int: The real value."

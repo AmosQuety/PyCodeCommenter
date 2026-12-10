@@ -30,7 +30,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `Returns:`. One indented deeper than the entries above it is now part of that
   entry (joined onto one line, like any other continuation). Headings such as
   `Returns:` and `Raises:` still start a section when their indentation is off,
-  so their text is not lost.
+  so their text is not lost. A heading quoted inside a `Note:` or `Example:`
+  section stays there, even on its first line, and no longer replaces the real
+  section's text.
 - **A `Returns:` body that opens with `Note:`, `Example:`, `Warning:` and the
   like keeps that word.** It was removed as if it were a return type.
 - **`validate` asks a generator for `Yields:` in both checks.** The `types`

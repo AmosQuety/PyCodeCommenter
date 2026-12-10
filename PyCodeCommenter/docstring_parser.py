@@ -249,10 +249,12 @@ class DocstringParser:
     ) -> bool:
         """Tell whether a heading is part of the text of the section above it.
 
-        It is when it sits deeper than that section's first line, and either
-        the heading or the section is a ``Note`` or ``Example``. So an
-        ``Example:`` under a parameter stays there, while a ``Returns:``
-        indented one space too far after ``Args:`` is still a section.
+        Only a ``Note`` or ``Example`` can be nested, or hold a nested
+        heading. Inside one, a heading is quoted text when it is indented past
+        the section title and at least as far as the body, or, as the first
+        line, at least two spaces past the title. Elsewhere it must
+        sit deeper than the section's first line, so a ``Returns:`` indented
+        one space too far after ``Args:`` is still a section.
 
         Args:
             content (str): The text both headings were found in.
@@ -267,10 +269,26 @@ class DocstringParser:
             return False
         body_lines = content[section.end() : heading.start()].splitlines()
         first_line = next((line for line in body_lines if line.strip()), None)
+        indent = len(heading.group(1))
+        if section.group(2) not in cls._FREE_TEXT_HEADINGS:
+            return first_line is not None and indent > cls._indent_of(first_line)
+        title_indent = len(section.group(1))
         if first_line is None:
-            return False
-        entry_indent = len(first_line) - len(first_line.lstrip())
-        return len(heading.group(1)) > entry_indent
+            # Nothing precedes it: one extra space is a typo, more is a quote.
+            return indent - title_indent >= 2
+        return indent > title_indent and indent >= cls._indent_of(first_line)
+
+    @staticmethod
+    def _indent_of(line: str) -> int:
+        """Count the leading whitespace of a line.
+
+        Args:
+            line (str): The line to measure.
+
+        Returns:
+            int: The number of leading whitespace characters.
+        """
+        return len(line) - len(line.lstrip())
 
     def _parse_google(self, content: str) -> None:
         """Parse Google style documentation (Args:, Returns:, Yields:).
