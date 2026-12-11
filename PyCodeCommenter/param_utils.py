@@ -38,6 +38,24 @@ def _walk_until(node: ast.AST, boundary_types: tuple) -> Iterator[ast.AST]:
         stack.extend(ast.iter_child_nodes(child))
 
 
+def is_generator_function(func_node: ast.AST) -> bool:
+    """Tells whether a function is a generator.
+
+    Only a ``yield`` in the function's own body counts, not one in a nested
+    ``def``.
+
+    Args:
+        func_node (ast.AST): The function node.
+
+    Returns:
+        bool: True if the function's own body contains a ``yield``.
+    """
+    return any(
+        isinstance(node, (ast.Yield, ast.YieldFrom))
+        for node in walk_own_scope(func_node)
+    )
+
+
 def walk_own_scope(node: ast.AST) -> Iterator[ast.AST]:
     """Yields every descendant of *node* without crossing into a nested
     function/class scope.
@@ -63,6 +81,25 @@ def walk_own_scope(node: ast.AST) -> Iterator[ast.AST]:
         Iterator[ast.AST]: Every descendant node in *node*'s own scope.
     """
     return _walk_until(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+
+
+def hands_back_value(node: ast.AST) -> bool:
+    """Say whether a ``return`` or ``yield`` gives the caller a real value.
+
+    A bare ``return``/``yield`` and ``return None``/``yield None`` all hand
+    back ``None``, so the generator and the validator treat them alike: there
+    is no value to describe.
+
+    Args:
+        node (ast.AST): A ``Return``, ``Yield`` or ``YieldFrom`` node.
+
+    Returns:
+        bool: ``False`` for a bare statement or an explicit ``None``.
+    """
+    value = getattr(node, "value", None)
+    if value is None:
+        return False
+    return not (isinstance(value, ast.Constant) and value.value is None)
 
 
 def walk_skipping_nested_classes(node: ast.AST) -> Iterator[ast.AST]:
@@ -161,20 +198,40 @@ def get_all_parameters(func_node: FunctionNode) -> List[Parameter]:
     return params
 
 
-def exclude_self_cls(params: List[Parameter]) -> List[Parameter]:
-    """Strips a leading ``self``/``cls`` parameter, if present.
-
-    Matches the existing self/cls heuristic used across the codebase: only
-    the first parameter is ever considered, and only when it's positional.
+def _is_static_method(func_node: FunctionNode) -> bool:
+    """Says whether *func_node* is decorated with ``@staticmethod``.
 
     Args:
-        params (List[Parameter]): Parameters as returned by
-            ``get_all_parameters``.
+        func_node (FunctionNode): The function (or async function) node.
 
     Returns:
-        List[Parameter]: *params* with a leading self/cls dropped, unchanged
-            otherwise.
+        bool: ``True`` for ``@staticmethod`` and ``@<module>.staticmethod``.
     """
+    for decorator in func_node.decorator_list:
+        if isinstance(decorator, ast.Name) and decorator.id == "staticmethod":
+            return True
+        if isinstance(decorator, ast.Attribute) and decorator.attr == "staticmethod":
+            return True
+    return False
+
+
+def get_documented_parameters(func_node: FunctionNode) -> List[Parameter]:
+    """Returns the parameters a docstring's ``Args:`` section should cover.
+
+    A leading positional ``self``/``cls`` is the implicitly bound instance or
+    class and is left out, except on a ``@staticmethod``, where nothing is
+    bound and a parameter with that name is an ordinary one.
+
+    Args:
+        func_node (FunctionNode): The function (or async function) node.
+
+    Returns:
+        List[Parameter]: The parameters, as ``get_all_parameters`` returns
+            them, minus an implicitly bound first parameter.
+    """
+    params = get_all_parameters(func_node)
+    if _is_static_method(func_node):
+        return params
     if (
         params
         and params[0].kind == "positional"

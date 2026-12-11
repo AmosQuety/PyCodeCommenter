@@ -371,7 +371,7 @@ def double(x):
 **Severity:** <span class="pcc-badge pcc-badge--info">INFO</span>
 **Category:** `returns`
 
-**What it checks:** If the docstring has a `Returns:` section but the function has no `return <value>` statement (only a bare `return` or no return at all), this is flagged as an informational hint. This check is skipped for `__init__` methods.
+**What it checks:** If the docstring has a `Returns:` section but the function has no `return <value>` statement (only a bare `return`, `return None`, or no return at all), this is flagged as an informational hint. This check is skipped for `__init__` methods.
 
 **Example violation:**
 ```python

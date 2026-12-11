@@ -7,7 +7,7 @@ versus left for a human -- without re-parsing a finished string.
 """
 
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 try:
     from .inference import AI_DRAFT_MARKER
@@ -119,6 +119,9 @@ class FunctionDoc:
         args (List[ArgEntry]): One entry per parameter.
         returns (Optional[ReturnsEntry]): The Returns or Yields entry, if any.
         raises (List[RaisesEntry]): One entry per exception raised.
+        extra_sections (List[Tuple[str, str]]): The author's own ``Note`` and
+            ``Example`` sections as (header, body) pairs, rendered verbatim
+            after the generated sections.
         dropped (int): Author-written Args entries removed because the
             parameter no longer exists; not rendered, only counted for the run
             summary.
@@ -129,6 +132,7 @@ class FunctionDoc:
     args: List[ArgEntry] = field(default_factory=list)
     returns: Optional[ReturnsEntry] = None
     raises: List[RaisesEntry] = field(default_factory=list)
+    extra_sections: List[Tuple[str, str]] = field(default_factory=list)
     # Author-written Args: entries dropped because the parameter no longer
     # exists; not rendered, only counted for the run summary.
     dropped: int = 0
@@ -172,6 +176,9 @@ def render_function_doc(doc: FunctionDoc) -> str:
     if doc.raises:
         text += "\nRaises:\n"
         text += "".join(f"    {e.name}: {e.part.text}\n" for e in doc.raises)
+
+    for header, body in doc.extra_sections:
+        text += f"\n{header}:\n{body}\n"
 
     return text + '"""'
 
@@ -274,7 +281,9 @@ def render_class_doc(doc: ClassDoc) -> str:
     if not doc.attributes and not doc.methods:
         # Nothing after the summary/description: no trailing blank line.
         if not doc.description:
-            return f'"""{doc.summary}"""'
+            # A summary ending in a quote would run into the closing quotes.
+            line_break = "\n" if doc.summary.endswith('"') else ""
+            return f'"""{doc.summary}{line_break}"""'
         return f'"""{doc.summary}\n\n{doc.description}\n"""'
     text = f'"""{doc.summary}\n\n'
     if doc.description:

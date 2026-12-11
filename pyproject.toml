@@ -125,7 +125,7 @@ module = [
     "commenter", "consent", "coverage", "description_provider",
     "direct_providers", "doc_styles", "docstring_parser", "draft_limits",
     "function_doc", "inference", "param_utils", "progress", "remote_provider",
-    "review", "run_report", "secret_scan", "type_analyzer", "validator",
+    "review", "run_report", "secret_scan", "type_analyzer", "type_compare", "validator",
 ]
 ignore_missing_imports = true
 follow_imports = "skip"

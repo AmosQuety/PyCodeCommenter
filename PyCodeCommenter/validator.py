@@ -14,20 +14,36 @@ Classes:
 """
 
 import ast
+import builtins
 import logging
 import re
+import typing
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, List, Optional, Union
 
 try:
+    from .code_facts import raised_class_name
     from .docstring_parser import DocstringParser
     from .inference import AI_DRAFT_MARKER
-    from .param_utils import exclude_self_cls, get_all_parameters, walk_own_scope
+    from .param_utils import (
+        get_documented_parameters,
+        hands_back_value,
+        is_generator_function,
+        walk_own_scope,
+    )
+    from .type_compare import types_agree
 except (ImportError, ValueError):
+    from code_facts import raised_class_name
     from docstring_parser import DocstringParser
     from inference import AI_DRAFT_MARKER
-    from param_utils import exclude_self_cls, get_all_parameters, walk_own_scope
+    from param_utils import (
+        get_documented_parameters,
+        hands_back_value,
+        is_generator_function,
+        walk_own_scope,
+    )
+    from type_compare import types_agree
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +68,34 @@ def _get_decorators(func_node: Any) -> set:
             # e.g. @myprop.setter → attr is "setter"
             names.add(d.attr)
     return names
+
+
+_TYPE_TEXT = re.compile(r"^[\w.]+(\[.*\])?(\s*\|\s*[\w.]+(\[.*\])?)*$")
+
+
+def _documented_return_type(returns: str) -> Optional[str]:
+    """Read the type written before the colon of a ``Returns:`` entry.
+
+    Only text that is plainly a type counts (a built-in, a ``typing`` name, a
+    subscripted or ``|`` type), so descriptive text such as ``Success: if ok``
+    is not mistaken for one.
+
+    Args:
+        returns (str): The parsed Returns text, e.g. ``int: The count.``.
+
+    Returns:
+        Optional[str]: The type text, or ``None`` if the entry names no type.
+    """
+    if ":" not in returns:
+        return None
+    prefix = returns.split(":", 1)[0].strip()
+    if not _TYPE_TEXT.match(prefix):
+        return None
+    if "[" in prefix or "|" in prefix or prefix == "None":
+        return prefix
+    if isinstance(getattr(builtins, prefix, None), type):
+        return prefix
+    return prefix if prefix[0].isupper() and hasattr(typing, prefix) else None
 
 
 def _has_raises_section(docstring: str) -> bool:
@@ -462,8 +506,9 @@ class DocstringValidator:
         Decorator-aware: ``@property`` setters and deleters skip the return
         documentation check (they write to a property but never return a
         meaningful value, so the check would produce a false positive).
-        ``@classmethod`` and ``@staticmethod`` are already handled correctly
-        by the signature-match heuristic and need no special casing here.
+        ``@classmethod`` and ordinary methods drop their bound first
+        parameter; ``@staticmethod`` keeps every parameter (see
+        ``get_documented_parameters``).
 
         Args:
             func_node (Union[ast.FunctionDef, ast.AsyncFunctionDef]): The
@@ -566,8 +611,7 @@ class DocstringValidator:
         # positional-only, positional-or-keyword, *args, keyword-only, and
         # **kwargs -- not just func_node.args.args -- so a signature using
         # any of those is no longer invisible to this check.
-        all_params = get_all_parameters(func_node)
-        actual_params = [p.display_name for p in exclude_self_cls(all_params)]
+        actual_params = [p.display_name for p in get_documented_parameters(func_node)]
 
         actual_set = set(actual_params)
         doc_set = set(doc_params)
@@ -621,9 +665,10 @@ class DocstringValidator:
                     )
                 )
 
-        # Self/cls incorrectly documented
+        # Self/cls incorrectly documented. On a @staticmethod a parameter with
+        # that name is an ordinary one, so it is in actual_set and is fine.
         for p in doc_params:
-            if p in ("self", "cls"):
+            if p in ("self", "cls") and p not in actual_set:
                 issues.append(
                     ValidationIssue(
                         severity=Severity.WARNING,
@@ -665,6 +710,7 @@ class DocstringValidator:
             )
             # A `-> None` function returns nothing worth documenting.
             if not parser.returns and return_type_hint != "None":
+                section = "Yields" if is_generator_function(func_node) else "Returns"
                 issues.append(
                     ValidationIssue(
                         severity=Severity.WARNING,
@@ -672,14 +718,17 @@ class DocstringValidator:
                         location=location,
                         message=(
                             f"Function has return type hint '{return_type_hint}' "
-                            "but no Returns section in docstring"
+                            f"but no {section} section in docstring"
                         ),
-                        suggestion="Add a Returns section documenting the return value",
+                        suggestion=f"Add a {section} section documenting the value",
                     )
                 )
 
+        issues.extend(self._return_type_mismatches(func_node, parser, location))
+        issues.extend(self._param_type_mismatches(func_node, parser, location))
+
         # Check parameter type hints vs docstring
-        for param in exclude_self_cls(get_all_parameters(func_node)):
+        for param in get_documented_parameters(func_node):
             if param.arg.annotation and param.display_name not in parser.params:
                 type_hint = (
                     ast.unparse(param.arg.annotation)
@@ -702,6 +751,94 @@ class DocstringValidator:
                 )
 
         return issues
+
+    def _param_type_mismatches(
+        self,
+        func_node: Union[ast.FunctionDef, ast.AsyncFunctionDef],
+        parser: DocstringParser,
+        location: str,
+    ) -> List[ValidationIssue]:
+        """Report parameters documented with a type that contradicts the hint.
+
+        Args:
+            func_node (Union[ast.FunctionDef, ast.AsyncFunctionDef]): The function node.
+            parser (DocstringParser): The parsed docstring.
+            location (str): The location string for issues.
+
+        Returns:
+            List[ValidationIssue]: One warning per mismatching parameter.
+        """
+        issues = []
+        for param in get_documented_parameters(func_node):
+            documented = parser.param_types.get(param.display_name)
+            if param.kind in ("vararg", "kwarg") or not param.arg.annotation:
+                continue
+            annotated = ast.unparse(param.arg.annotation)
+            if documented and not types_agree(documented, annotated):
+                issues.append(
+                    self._type_mismatch_issue(
+                        f"Parameter '{param.display_name}'",
+                        documented,
+                        annotated,
+                        location,
+                    )
+                )
+        return issues
+
+    def _return_type_mismatches(
+        self,
+        func_node: Union[ast.FunctionDef, ast.AsyncFunctionDef],
+        parser: DocstringParser,
+        location: str,
+    ) -> List[ValidationIssue]:
+        """Report a documented return type that contradicts the return hint.
+
+        Generators are skipped: their ``-> Iterator[int]`` is not the type
+        their ``Yields:`` entry documents.
+
+        Args:
+            func_node (Union[ast.FunctionDef, ast.AsyncFunctionDef]): The function node.
+            parser (DocstringParser): The parsed docstring.
+            location (str): The location string for issues.
+
+        Returns:
+            List[ValidationIssue]: A single warning, or an empty list.
+        """
+        documented = _documented_return_type(parser.returns)
+        is_generator = is_generator_function(func_node)
+        if not func_node.returns or documented is None or is_generator:
+            return []
+        annotated = ast.unparse(func_node.returns)
+        if types_agree(documented, annotated):
+            return []
+        return [
+            self._type_mismatch_issue("Return value", documented, annotated, location)
+        ]
+
+    @staticmethod
+    def _type_mismatch_issue(
+        subject: str, documented: str, annotated: str, location: str
+    ) -> ValidationIssue:
+        """Build the warning for a documented type that differs from the hint.
+
+        Args:
+            subject (str): What is mistyped, e.g. ``Parameter 'x'``.
+            documented (str): The type written in the docstring.
+            annotated (str): The type in the annotation.
+            location (str): The location string for the issue.
+
+        Returns:
+            ValidationIssue: The warning.
+        """
+        return ValidationIssue(
+            severity=Severity.WARNING,
+            category="types",
+            location=location,
+            message=(
+                f"{subject} is documented as '{documented}' but annotated '{annotated}'"
+            ),
+            suggestion=f"Change the documented type to '{annotated}'",
+        )
 
     def check_exception_documentation(
         self,
@@ -729,13 +866,12 @@ class DocstringValidator:
         for node in walk_own_scope(func_node):
             if isinstance(node, ast.Raise):
                 if node.exc:
-                    # Extract exception name
-                    if isinstance(node.exc, ast.Name):
-                        raised_exceptions.add(node.exc.id)
-                    elif isinstance(node.exc, ast.Call) and isinstance(
-                        node.exc.func, ast.Name
-                    ):
-                        raised_exceptions.add(node.exc.func.id)
+                    # The same reading the generator uses, so a raise it can
+                    # document is one the validator asks to see documented.
+                    # `raise err` (an instance already built) names no class.
+                    name = raised_class_name(node.exc)
+                    if name:
+                        raised_exceptions.add(name)
 
         # Check if docstring has Raises section (Google or Sphinx style)
         has_raises_section = _has_raises_section(docstring)
@@ -755,6 +891,36 @@ class DocstringValidator:
             )
 
         return issues
+
+    @staticmethod
+    def _missing_output_section_issue(
+        func_node: Union[ast.FunctionDef, ast.AsyncFunctionDef], location: str
+    ) -> ValidationIssue:
+        """Build the warning for a function that hands back a value undocumented.
+
+        A generator is told to add a ``Yields`` section, any other function a
+        ``Returns`` section.
+
+        Args:
+            func_node (Union[ast.FunctionDef, ast.AsyncFunctionDef]): The function node.
+            location (str): The location string for the issue.
+
+        Returns:
+            ValidationIssue: The warning.
+        """
+        if is_generator_function(func_node):
+            message = "Function yields a value but has no Yields section in docstring"
+            suggestion = "Add a Yields section documenting the yielded value"
+        else:
+            message = "Function returns a value but has no Returns section in docstring"
+            suggestion = "Add a Returns section documenting the return value"
+        return ValidationIssue(
+            severity=Severity.WARNING,
+            category="returns",
+            location=location,
+            message=message,
+            suggestion=suggestion,
+        )
 
     def check_return_documentation(
         self,
@@ -783,13 +949,13 @@ class DocstringValidator:
         # the same `returns` field; see its _parse_google). walk_own_scope
         # (not ast.walk) so one inside a nested def isn't misattributed to
         # this function.
-        has_output_value = False
-        for node in walk_own_scope(func_node):
-            if (isinstance(node, ast.Return) and node.value is not None) or (
-                isinstance(node, (ast.Yield, ast.YieldFrom)) and node.value is not None
-            ):
-                has_output_value = True
-                break
+        # A bare `return`/`yield` and an explicit `None` both hand back
+        # nothing, so neither counts (see param_utils.hands_back_value).
+        has_output_value = any(
+            isinstance(node, (ast.Return, ast.Yield, ast.YieldFrom))
+            and hands_back_value(node)
+            for node in walk_own_scope(func_node)
+        )
 
         # The tool's own generated convention for "no output value" is a
         # literal "None." sentence (commenter.py's `Returns:\n    None.\n`)
@@ -802,18 +968,7 @@ class DocstringValidator:
 
         # Check consistency
         if has_output_value and not parser.returns:
-            issues.append(
-                ValidationIssue(
-                    severity=Severity.WARNING,
-                    category="returns",
-                    location=location,
-                    message=(
-                        "Function returns a value but has no Returns section "
-                        "in docstring"
-                    ),
-                    suggestion="Add a Returns section documenting the return value",
-                )
-            )
+            issues.append(self._missing_output_section_issue(func_node, location))
         elif (
             not has_output_value
             and documents_output_value

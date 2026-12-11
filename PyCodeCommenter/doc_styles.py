@@ -90,8 +90,9 @@ def _description(doc: FunctionDoc):
 def _assemble(summary: str, description, sections: List[str]) -> str:
     """Join summary, optional description and sections into a docstring literal.
 
-    Sections are separated by blank lines. With a description but no sections
-    the closing quotes go on their own line.
+    Sections are separated by blank lines. With no sections, the closing quotes
+    go on their own line after a description, or after a summary ending in a
+    quote, which would otherwise run into them.
 
     Args:
         summary (str): The one-line summary.
@@ -103,7 +104,8 @@ def _assemble(summary: str, description, sections: List[str]) -> str:
     """
     head = summary if not description else f"{summary}\n\n{description}"
     if not sections:
-        return f'"""{head}"""' if not description else f'"""{head}\n"""'
+        needs_own_line = bool(description) or head.endswith('"')
+        return f'"""{head}\n"""' if needs_own_line else f'"""{head}"""'
     return f'"""{head}\n\n' + "\n".join(sections) + '"""'
 
 

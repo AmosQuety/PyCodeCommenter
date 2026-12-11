@@ -5,6 +5,78 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed
+- **`generate` no longer writes a file that doesn't parse when text contains
+  quotes.** A `"""` in a `raise` condition, a returned expression, a default
+  value, a comment or a `'''` docstring ended the new docstring early, as did a
+  one-line class summary ending in `"`. A comment containing a Windows path
+  such as `C:\Users` formed an invalid escape. A condition or default holding
+  `"""` is now left out, an author's `"""` is escaped, and a comment holding
+  `"""` or a backslash is not used (it stays in the code).
+- **`generate` writes types as the code has them.** `tuple[int, ...]` became
+  `tuple[int, any]`, `Literal['a', 'b']` became `Literal[a, b]`, and
+  `Callable[[int], str]` became `Callable[any, str]`, even over a correct
+  docstring. A value holding a triple quote or a backslash is written as `...`.
+- **A documented type containing `)` or `:` is read correctly.** With
+  `x (Annotated[int, Field(gt=0)]): ...`, `generate` replaced the author's
+  description with a `TODO`, and a `:` inside a `Literal` return type garbled
+  the `Returns:` line.
+- **A parameter named `self` or `cls` on a `@staticmethod` is an ordinary
+  parameter.** Both `validate` and `generate` used to treat it as the bound
+  instance and dropped its documentation, so `generate` deleted an author's
+  description and `validate` then reported nothing. Ordinary and class methods
+  are unchanged. The shared helper is now `get_documented_parameters`
+  (replacing `exclude_self_cls`).
+- **`validate` now recognises `raise errors.ConfigError(...)`.** It missed a
+  raise through a module attribute that `generate` already documented, so the
+  "no Raises section" warning appeared only for the bare form. It also now
+  agrees with `generate` about what a raise names: `raise err` (an instance
+  already built) is no longer reported as raising "err", a warning `generate`
+  could never clear.
+
+- **`generate` no longer states a condition that an earlier `return` makes
+  wrong.** With `if skip: return` above `if flag: raise ValueError()`, it wrote
+  "If `flag`", although the exception needs `not skip and flag`. The same
+  early `return` stopped a boolean function being described as "True if `expr`,
+  otherwise False" when it can also return `None`. Both keep the
+  `TODO(pycodecommenter)` marker instead.
+- **An indented `Example:` or `Note:` under a parameter stays with that
+  parameter.** `generate` used to read it as a new section and move it below
+  `Returns:`. One indented deeper than the entries above it is now part of that
+  entry (joined onto one line, like any other continuation). Headings such as
+  `Returns:` and `Raises:` still start a section when their indentation is off,
+  so their text is not lost. A heading quoted inside a `Note:` or `Example:`
+  section stays there, even on its first line, and no longer replaces the real
+  section's text.
+- **A `Returns:` body that opens with `Note:`, `Example:`, `Warning:` and the
+  like keeps that word.** It was removed as if it were a return type.
+- **`validate` asks a generator for `Yields:` in both checks.** The `types`
+  check still said "no Returns section" for `-> Iterator[int]` while the
+  `returns` check correctly asked for `Yields:`.
+- **A generator annotated `Iterator[int]`, `Iterable[int]`, `Generator[int, ...]`
+  (or the async forms) now documents `int` under `Yields:`**, not the iterator
+  type. An annotation that names no item type is ignored and the type is
+  inferred from the `yield` statements.
+- **A return description that opens with a Sphinx role is kept as written.**
+  `` :class:`str` text `` used to become `` str: class:`str` text ``.
+- **`Note:`, `Notes:`, `Example:` and `Examples:` sections after `Args:` are
+  kept**, as their own sections after the generated ones, instead of being
+  merged into the last parameter's description and deleted.
+- **`None` outputs are treated alike.** A bare `return`/`yield` and an explicit
+  `return None`/`yield None` give the same result in `generate` (`None.`, never
+  an unresolved `NoneType` description) and in `validate` (neither asks for a
+  Returns or Yields section). A generator that yields a value without a
+  `Yields:` section is now told to add a `Yields:` section, not a `Returns:`
+  one.
+
+### Added
+- **`validate` reports a documented type that contradicts the annotation**
+  (warning, category `types`), for parameters and for the return value, as the
+  README's "Type Consistency" check describes. Equivalent spellings agree
+  (`List[int]` and `list[int]`, `Optional[int]` and `int | None`,
+  `int, optional`). A type it cannot read, and generators' `Yields:`, are
+  skipped rather than guessed at.
+
 ### Changed
 - **Development tooling:** Ruff replaces Black and flake8 for formatting and
   linting (adding import sorting and bugbear checks), and mypy now

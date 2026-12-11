@@ -211,7 +211,7 @@ Check if existing docstrings are accurate and match the code's signature.
 ```bash
 pycodecommenter validate src/
 ```
-*Exits with code `1` if there are missing arguments or type mismatches in the docstrings.*
+*Exits with code `1` if any error-level issue is found, such as a parameter missing from the docstring. A documented type that contradicts the annotation is reported as a warning.*
 
 ### Check Coverage
 Get a percentage report of how much of your codebase is documented.

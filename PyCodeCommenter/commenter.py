@@ -53,7 +53,7 @@ try:
         ParameterFact,
     )
     from .doc_styles import render_class, render_function
-    from .docstring_parser import DocstringParser
+    from .docstring_parser import DocstringParser, find_outside_brackets
     from .function_doc import (
         ArgEntry,
         AttributeEntry,
@@ -71,8 +71,8 @@ try:
         infer_description,
     )
     from .param_utils import (
-        exclude_self_cls,
-        get_all_parameters,
+        get_documented_parameters,
+        hands_back_value,
         walk_own_scope,
         walk_skipping_nested_classes,
     )
@@ -101,7 +101,7 @@ except (ImportError, ValueError):
         ParameterFact,
     )
     from doc_styles import render_class, render_function
-    from docstring_parser import DocstringParser
+    from docstring_parser import DocstringParser, find_outside_brackets
     from function_doc import (
         ArgEntry,
         AttributeEntry,
@@ -119,8 +119,8 @@ except (ImportError, ValueError):
         infer_description,
     )
     from param_utils import (
-        exclude_self_cls,
-        get_all_parameters,
+        get_documented_parameters,
+        hands_back_value,
         walk_own_scope,
         walk_skipping_nested_classes,
     )
@@ -148,6 +148,37 @@ _DOCSTRING_LITERAL_RE = re.compile(
 
 # Longest default shown as written; a longer one is left out of the line.
 _MAX_DEFAULT_CHARS = 40
+# Single words that open a note inside a Returns: body, not a return type.
+_ADMONITION_LABELS = frozenset(
+    {
+        "note",
+        "notes",
+        "example",
+        "examples",
+        "warning",
+        "warnings",
+        "todo",
+        "attention",
+        "caution",
+        "danger",
+        "hint",
+        "important",
+        "tip",
+        "deprecated",
+    }
+)
+
+# Annotations whose first type argument is the type a generator yields.
+_ITERATOR_ANNOTATIONS = frozenset(
+    {
+        "Iterator",
+        "Iterable",
+        "Generator",
+        "AsyncIterator",
+        "AsyncIterable",
+        "AsyncGenerator",
+    }
+)
 
 
 def _names_assigned_to_self(init_node: ast.AST) -> Set[str]:
@@ -644,7 +675,9 @@ class PyCodeCommenter:
         literal = ast.get_source_segment(self.code, first.value)
         match = _DOCSTRING_LITERAL_RE.match(literal or "")
         if match is None or '"""' in match.group("body"):
-            return value, ""
+            # It is written back between triple double quotes, so any inside
+            # the text must be escaped.
+            return value.replace('"""', '\\"\\"\\"'), ""
         prefix = "r" if "r" in match.group("prefix").lower() else ""
         return inspect.cleandoc(match.group("body")), prefix
 
@@ -713,6 +746,7 @@ class PyCodeCommenter:
             dropped=self._dropped_entries(func_node, parsed_info),
             returns=self._returns_entry(func_node, parsed_info),
             raises=self._raises_entries(func_node, parsed_info.get("raises", {})),
+            extra_sections=list(parsed_info.get("extra_sections", [])),
         )
         self._fill_gaps_with_provider(func_node, doc)
         return doc
@@ -954,7 +988,7 @@ class PyCodeCommenter:
         Returns:
             list: An ``ArgEntry`` for each parameter except ``self`` and ``cls``.
         """
-        all_params = exclude_self_cls(get_all_parameters(func_node))
+        all_params = get_documented_parameters(func_node)
         sibling_params = [p.name for p in all_params]
         entries = []
         for param in all_params:
@@ -1002,9 +1036,7 @@ class PyCodeCommenter:
         Returns:
             int: How many entries are dropped.
         """
-        current = {
-            p.display_name for p in exclude_self_cls(get_all_parameters(func_node))
-        }
+        current = {p.display_name for p in get_documented_parameters(func_node)}
         return sum(
             name not in current and _is_carried_forward(text)
             for name, text in parsed_info.get("params", {}).items()
@@ -1180,19 +1212,23 @@ class PyCodeCommenter:
             return_type (str): The function's return type.
 
         Returns:
-            str: The description without a leading type, or unchanged if the
-            text before the first colon is not a type.
+            str: The description without a leading type, or unchanged if there
+            is no text before the first colon or it is not a type.
         """
-        if ":" not in description:
+        colon = find_outside_brackets(description, ":")
+        if colon < 0:
             return description
-        prefix, rest = description.split(":", 1)
+        prefix, rest = description[:colon], description[colon + 1 :]
         prefix_clean = prefix.strip()
-        if (
-            prefix_clean == return_type
-            or " " not in prefix_clean
-            or "[" in prefix_clean
-            or "|" in prefix_clean
-        ):
+        if not prefix_clean:
+            # Text opening with a colon (a Sphinx role such as
+            # ":class:`str`") has no type before it to remove.
+            return description
+        if prefix_clean == return_type:
+            return rest.strip()
+        if prefix_clean.lower() in _ADMONITION_LABELS:
+            return description
+        if " " not in prefix_clean or "[" in prefix_clean or "|" in prefix_clean:
             return rest.strip()
         return description
 
@@ -1403,7 +1439,7 @@ class PyCodeCommenter:
                 # self.<name>; one merely passed on (e.g. to super()) is not.
                 stored = _names_assigned_to_self(item)
                 param_types = {}
-                for param in exclude_self_cls(get_all_parameters(item)):
+                for param in get_documented_parameters(item):
                     param_types[param.name] = self._infer_param_type(param)
                     if param.name in stored:
                         attributes[param.name] = param_types[param.name]
@@ -1515,10 +1551,12 @@ class PyCodeCommenter:
 
         Returns:
             Optional[str]: The default as written in the source, or ``None``
-                when it is too long to read well inside a description.
+                when it is too long to read well inside a description, or
+                holds a triple quote, which would end the docstring.
         """
         if isinstance(default_node, ast.Constant):
-            return repr(default_node.value)
+            written = repr(default_node.value)
+            return None if '"""' in written else written
         # A signed numeric literal (e.g. -1) parses as UnaryOp(USub, Constant),
         # not a single Constant -- ast only folds the sign into the constant
         # for compile-time optimization, which doesn't apply to a default
@@ -1532,7 +1570,7 @@ class PyCodeCommenter:
             sign = "-" if isinstance(default_node.op, ast.USub) else "+"
             return f"{sign}{default_node.operand.value!r}"
         written = ast.unparse(default_node)
-        if len(written) > _MAX_DEFAULT_CHARS or "\n" in written:
+        if len(written) > _MAX_DEFAULT_CHARS or "\n" in written or '"""' in written:
             return None
         return written
 
@@ -1586,6 +1624,32 @@ class PyCodeCommenter:
             for node in walk_own_scope(func_node)
         )
 
+    def _yielded_type_from_annotation(self, annotation: ast.expr) -> Optional[str]:
+        """Read the item type out of a generator's return annotation.
+
+        ``Iterator[int]``, ``Iterable[int]`` and ``Generator[int, None, None]``
+        (and their async forms, plain or qualified) all yield ``int``: the
+        annotation describes the iterator, not what it produces.
+
+        Args:
+            annotation (ast.expr): The function's return annotation.
+
+        Returns:
+            Optional[str]: The item type, or ``None`` if the annotation is not
+            a subscripted iterator type that names one.
+        """
+        if not isinstance(annotation, ast.Subscript):
+            return None
+        container = annotation.value
+        name = container.attr if isinstance(container, ast.Attribute) else None
+        if isinstance(container, ast.Name):
+            name = container.id
+        if name not in _ITERATOR_ANNOTATIONS:
+            return None
+        index = annotation.slice
+        item = index.elts[0] if isinstance(index, ast.Tuple) and index.elts else index
+        return self.type_analyzer.get_annotation_type(item)
+
     def _get_return_type(
         self,
         func_node: Union[ast.FunctionDef, ast.AsyncFunctionDef],
@@ -1606,23 +1670,25 @@ class PyCodeCommenter:
         Returns:
             str: The inferred return (or yield) type.
         """
+        is_generator = self._is_generator(func_node)
         if func_node.returns:
-            return self.type_analyzer.get_annotation_type(func_node.returns)
+            if not is_generator:
+                return self.type_analyzer.get_annotation_type(func_node.returns)
+            yielded = self._yielded_type_from_annotation(func_node.returns)
+            if yielded is not None:
+                return yielded
+            # An annotation that doesn't name its item type says nothing
+            # reliable about what is yielded: infer it from the yields.
 
-        value_nodes: List[Union[ast.Yield, ast.YieldFrom, ast.Return]]
-        if self._is_generator(func_node):
-            value_nodes = [
-                node
-                for node in walk_own_scope(func_node)
-                if isinstance(node, (ast.Yield, ast.YieldFrom))
-                and node.value is not None
-            ]
-        else:
-            value_nodes = [
-                node
-                for node in walk_own_scope(func_node)
-                if isinstance(node, ast.Return) and node.value is not None
-            ]
+        # A bare or explicit-None return/yield hands back nothing to type.
+        value_nodes: List[Union[ast.Yield, ast.YieldFrom, ast.Return]] = [
+            node
+            for node in walk_own_scope(func_node)
+            if isinstance(
+                node, (ast.Yield, ast.YieldFrom) if is_generator else ast.Return
+            )
+            and hands_back_value(node)
+        ]
 
         value_types = {
             self._infer_expr_type(node.value, local_types) for node in value_nodes
@@ -1713,7 +1779,7 @@ class PyCodeCommenter:
         Returns:
             FunctionContext: The gathered facts.
         """
-        all_params = exclude_self_cls(get_all_parameters(func_node))
+        all_params = get_documented_parameters(func_node)
         parameters = [
             ParameterFact(
                 name=param.display_name,
