@@ -6,6 +6,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Fixed
+- **`generate` writes types as the code has them.** `tuple[int, ...]` became
+  `tuple[int, any]`, `Literal['a', 'b']` became `Literal[a, b]`, and
+  `Callable[[int], str]` became `Callable[any, str]`, even over a correct
+  docstring. A value holding a triple quote or a backslash is written as `...`.
+- **A documented type containing `)` or `:` is read correctly.** With
+  `x (Annotated[int, Field(gt=0)]): ...`, `generate` replaced the author's
+  description with a `TODO`, and a `:` inside a `Literal` return type garbled
+  the `Returns:` line.
 - **A parameter named `self` or `cls` on a `@staticmethod` is an ordinary
   parameter.** Both `validate` and `generate` used to treat it as the bound
   instance and dropped its documentation, so `generate` deleted an author's

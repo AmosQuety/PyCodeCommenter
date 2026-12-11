@@ -40,6 +40,23 @@ _STR_RETURNING_STR_METHODS = frozenset(
 )
 
 
+def _as_written(node: ast.expr) -> str:
+    """Writes an expression as it appears in the code, for use in a docstring.
+
+    Args:
+        node (ast.expr): The expression node.
+
+    Returns:
+        str: The source text, or ``...`` if it holds a triple quote, which
+            would end the docstring, or a backslash, which the docstring would
+            read as an escape.
+    """
+    text = ast.unparse(node)
+    if '"""' in text or "\\" in text:
+        return "..."
+    return text
+
+
 class TypeAnalyzer:
     """Analyzes Python AST nodes to infer types for variables, arguments, and
     return values. Supports modern Python features like PEP 604 (|) and
@@ -146,6 +163,9 @@ class TypeAnalyzer:
         Translates an AST annotation node into a human-readable type string.
         Supports PEP 604 (|) and PEP 585 (list[int]).
 
+        Anything without a translation is written as it appears in the code,
+        so the documented type never means something else.
+
         Args:
             annotation (Any): The annotation node (ast.Name, ast.Subscript, etc.).
 
@@ -156,43 +176,65 @@ class TypeAnalyzer:
             return annotation.id
 
         if isinstance(annotation, ast.Constant):
-            if annotation.value is None:
-                return "None"
             if isinstance(annotation.value, str):
                 # A quoted forward reference (e.g. `-> "ClassName"`, PEP
                 # 484's way of naming a type not yet defined at the
                 # annotation's point in the source -- the standard
                 # fluent-builder self-return pattern, among others). The
-                # string literal *is* the type name, a fact straight from
-                # the source, not a shape to fall through to "any" on.
+                # string literal *is* the type name.
                 return annotation.value
-            return "any"
+            if annotation.value is Ellipsis:
+                return "..."
+            return _as_written(annotation)
 
         if isinstance(annotation, ast.Attribute):
             value_id = self.get_annotation_type(annotation.value)
             return f"{value_id}.{annotation.attr}"
 
         if isinstance(annotation, ast.Subscript):
-            base_type = self.get_annotation_type(annotation.value)
-            index = annotation.slice
+            return self._get_subscript_type(annotation)
 
-            # Handle Tuple/List of types inside subscript
-            if isinstance(index, ast.Tuple):
-                inner_types = ", ".join(
-                    self.get_annotation_type(elt) for elt in index.elts
-                )
-                return f"{base_type}[{inner_types}]"
+        # The argument list of Callable[[int, str], bool].
+        if isinstance(annotation, ast.List):
+            items = ", ".join(self.get_annotation_type(e) for e in annotation.elts)
+            return f"[{items}]"
 
-            inner_type = self.get_annotation_type(index)
-            return f"{base_type}[{inner_type}]"
+        # PEP 604: int | str
+        if isinstance(annotation, ast.BinOp) and isinstance(annotation.op, ast.BitOr):
+            left = self.get_annotation_type(annotation.left)
+            right = self.get_annotation_type(annotation.right)
+            return f"Union[{left}, {right}]"
 
-        if isinstance(annotation, ast.BinOp):
-            if isinstance(annotation.op, ast.BitOr):  # PEP 604: int | str
-                left = self.get_annotation_type(annotation.left)
-                right = self.get_annotation_type(annotation.right)
-                return f"Union[{left}, {right}]"
+        return _as_written(annotation)
 
-        return "any"
+    def _get_subscript_type(self, node: ast.Subscript) -> str:
+        """
+        Writes a subscripted annotation such as ``dict[str, int]``.
+
+        The arguments of ``Literal`` and the metadata of ``Annotated`` are
+        values, not types, so they are written as they appear in the code.
+
+        Args:
+            node (ast.Subscript): The subscript node.
+
+        Returns:
+            str: The type string.
+        """
+        base = self.get_annotation_type(node.value)
+        index = node.slice
+        arguments = index.elts if isinstance(index, ast.Tuple) else [index]
+        if not arguments:
+            return f"{base}[()]"
+
+        short_name = base.split(".")[-1]
+        if short_name == "Literal":
+            written = [_as_written(a) for a in arguments]
+        elif short_name == "Annotated":
+            metadata = [_as_written(a) for a in arguments[1:]]
+            written = [self.get_annotation_type(arguments[0]), *metadata]
+        else:
+            written = [self.get_annotation_type(a) for a in arguments]
+        return f"{base}[{', '.join(written)}]"
 
     def _infer_binop_type(self, node: ast.BinOp) -> str:
         """
