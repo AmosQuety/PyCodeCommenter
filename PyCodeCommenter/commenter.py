@@ -53,7 +53,7 @@ try:
         ParameterFact,
     )
     from .doc_styles import render_class, render_function
-    from .docstring_parser import DocstringParser
+    from .docstring_parser import DocstringParser, find_outside_brackets
     from .function_doc import (
         ArgEntry,
         AttributeEntry,
@@ -101,7 +101,7 @@ except (ImportError, ValueError):
         ParameterFact,
     )
     from doc_styles import render_class, render_function
-    from docstring_parser import DocstringParser
+    from docstring_parser import DocstringParser, find_outside_brackets
     from function_doc import (
         ArgEntry,
         AttributeEntry,
@@ -1213,9 +1213,10 @@ class PyCodeCommenter:
             str: The description without a leading type, or unchanged if there
             is no text before the first colon or it is not a type.
         """
-        if ":" not in description:
+        colon = find_outside_brackets(description, ":")
+        if colon < 0:
             return description
-        prefix, rest = description.split(":", 1)
+        prefix, rest = description[:colon], description[colon + 1 :]
         prefix_clean = prefix.strip()
         if not prefix_clean:
             # Text opening with a colon (a Sphinx role such as

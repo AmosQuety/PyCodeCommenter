@@ -15,6 +15,40 @@ from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
+_OPENING_BRACKETS = "([{"
+_CLOSING_BRACKETS = ")]}"
+
+
+def find_outside_brackets(text: str, target: str) -> int:
+    """Find a character that is not enclosed in brackets.
+
+    Used to read a type such as ``Literal[')', 'a: b']``, whose brackets,
+    quotes and colons must not be taken as the end of the type. Quotes only
+    count inside brackets, so an apostrophe in prose is ignored.
+
+    Args:
+        text (str): The text to search.
+        target (str): The character to find.
+
+    Returns:
+        int: The index of the first such character, or -1 if there is none.
+    """
+    depth = 0
+    open_quote = ""
+    for index, char in enumerate(text):
+        if open_quote:
+            if char == open_quote:
+                open_quote = ""
+        elif char == target and depth == 0:
+            return index
+        elif char in "'\"" and depth > 0:
+            open_quote = char
+        elif char in _OPENING_BRACKETS:
+            depth += 1
+        elif char in _CLOSING_BRACKETS:
+            depth -= 1
+    return -1
+
 
 class DocstringParser:
     """Parses existing docstrings in Google, Sphinx, and NumPy styles.
@@ -62,9 +96,10 @@ class DocstringParser:
         r"^\s*:(param|type|returns?|rtype|raises?|yields?|ivar|vartype)\b"
     )
 
-    # One "name (type): description" entry in a Google-style Raises: or
-    # Attributes: section. The name may be dotted (`errors.ConfigError`).
-    _GOOGLE_ENTRY_RE = re.compile(r"^(\s+)([\w.]+)\s*(?:\(([^)]+)\))?\s*:\s*(.*)$")
+    # The name that opens a "name (type): description" entry. An argument may
+    # be starred (`*args`); an exception may be dotted (`errors.ConfigError`).
+    _ARG_NAME_RE = re.compile(r"^\s+(\*{0,2}\w+)\s*")
+    _ENTRY_NAME_RE = re.compile(r"^\s+([\w.]+)\s*")
 
     def __init__(self, docstring: Optional[str] = None):
         """Parse a docstring, if one is given.
@@ -347,13 +382,13 @@ class DocstringParser:
             if not line.strip():
                 continue
             indent = len(line) - len(line.lstrip())
-            match = self._GOOGLE_ENTRY_RE.match(line)
-            if match and (entry_indent is None or indent <= entry_indent):
+            entry = self._split_entry(line, self._ENTRY_NAME_RE)
+            if entry and (entry_indent is None or indent <= entry_indent):
                 entry_indent = indent
-                current = match.group(2)
-                descriptions[current] = match.group(4).strip()
-                if match.group(3):
-                    types[current] = match.group(3).strip()
+                current, entry_type, description = entry
+                descriptions[current] = description
+                if entry_type:
+                    types[current] = entry_type
             elif (
                 current is not None
                 and entry_indent is not None
@@ -376,21 +411,56 @@ class DocstringParser:
         current_arg = None
         entry_indent = None
         for line in body.splitlines():
-            # Match "    name (type): desc", "    name: desc", or the
-            # "*args"/"**kwargs" star-prefixed form.
-            # Improved regex to handle various spacing and optional types more robustly
-            match = re.match(r"^\s+(\*{0,2}\w+)\s*(?:\(([^)]+)\))?\s*:\s*(.*)", line)
+            entry = self._split_entry(line, self._ARG_NAME_RE)
             indent = len(line) - len(line.lstrip())
             # A line indented deeper than the entries continues the current
             # entry, even if it looks like "word: text".
-            if match and (entry_indent is None or indent <= entry_indent):
+            if entry and (entry_indent is None or indent <= entry_indent):
                 entry_indent = indent
-                current_arg = match.group(1)
-                self.params[current_arg] = match.group(3).strip()
-                if match.group(2):
-                    self.param_types[current_arg] = match.group(2).strip()
+                current_arg, arg_type, description = entry
+                self.params[current_arg] = description
+                if arg_type:
+                    self.param_types[current_arg] = arg_type
             elif current_arg and line.strip():  # Continuation line, any indentation
                 self.params[current_arg] += " " + line.strip()
+
+    @staticmethod
+    def _split_entry(
+        line: str, name_pattern: "re.Pattern[str]"
+    ) -> Optional[Tuple[str, str, str]]:
+        """Split a ``name (type): description`` line into its parts.
+
+        The type may itself contain brackets, as in ``Annotated[int, Gt(0)]``.
+
+        Args:
+            line (str): One indented line of a section body.
+            name_pattern (re.Pattern[str]): Matches the indented name.
+
+        Returns:
+            Optional[Tuple[str, str, str]]: The name, the type (empty if none
+            is written) and the description, or ``None`` if the line is not
+            an entry.
+        """
+        named = name_pattern.match(line)
+        if not named:
+            return None
+        rest = line[named.end() :]
+
+        entry_type = ""
+        if rest.startswith("("):
+            length = find_outside_brackets(rest[1:], ")")
+            if length < 0:
+                # Unbalanced brackets in a hand-written type: end it at the
+                # first ")".
+                length = rest[1:].find(")")
+            if length <= 0:
+                return None
+            entry_type = rest[1 : length + 1].strip()
+            rest = rest[length + 2 :].lstrip()
+
+        if not rest.startswith(":"):
+            return None
+        return named.group(1), entry_type, rest[1:].strip()
 
     def _parse_numpy(self, content: str) -> None:
         """Parse NumPy style documentation.
