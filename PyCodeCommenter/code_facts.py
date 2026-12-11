@@ -303,17 +303,21 @@ def _short_source(node: ast.expr) -> Optional[str]:
 
     Colons and backticks are refused: a colon would be misread as a
     "type: description" separator when the docstring is parsed back on the
-    next run, and a backtick would end the inline code span early.
+    next run, and a backtick would end the inline code span early. A triple
+    quote would end the docstring itself.
 
     Args:
         node (ast.expr): The expression.
 
     Returns:
         Optional[str]: The source text, or ``None`` if it is too long
-        (``MAX_CONDITION_LENGTH``) or holds a colon, backtick or newline.
+        (``MAX_CONDITION_LENGTH``) or holds a colon, backtick, newline or
+        triple quote.
     """
     text = ast.unparse(node)
     if len(text) > MAX_CONDITION_LENGTH or any(c in text for c in ":`\n"):
+        return None
+    if '"""' in text:
         return None
     return text
 

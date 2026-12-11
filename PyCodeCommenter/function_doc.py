@@ -281,7 +281,9 @@ def render_class_doc(doc: ClassDoc) -> str:
     if not doc.attributes and not doc.methods:
         # Nothing after the summary/description: no trailing blank line.
         if not doc.description:
-            return f'"""{doc.summary}"""'
+            # A summary ending in a quote would run into the closing quotes.
+            line_break = "\n" if doc.summary.endswith('"') else ""
+            return f'"""{doc.summary}{line_break}"""'
         return f'"""{doc.summary}\n\n{doc.description}\n"""'
     text = f'"""{doc.summary}\n\n'
     if doc.description:

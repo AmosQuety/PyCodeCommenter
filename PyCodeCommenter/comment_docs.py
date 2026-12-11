@@ -86,12 +86,15 @@ def comment_block_text(lines: List[str]) -> Optional[str]:
     The first sentence becomes the summary and the rest the description, with
     blank ``#`` lines as paragraph breaks. A banner (any separator line)
     yields nothing. Notes, tool directives and commented-out code are skipped.
+    Text holding a triple quote or a backslash yields nothing either, since it
+    would not mean the same inside a docstring.
 
     Args:
         lines (List[str]): The comment lines, each starting with ``#``.
 
     Returns:
-        Optional[str]: The text, or ``None`` if no line is description.
+        Optional[str]: The text, or ``None`` if no line is description or it
+        can't be written inside a docstring.
     """
     texts = [line.lstrip("#").strip() for line in lines]
     if any(_SEPARATOR.match(text) for text in texts):
@@ -103,7 +106,7 @@ def comment_block_text(lines: List[str]) -> Optional[str]:
         elif not _is_non_description(text):
             paragraphs[-1].append(text)
     joined = [" ".join(p) for p in paragraphs if p]
-    if not joined:
+    if not joined or any('"""' in text or "\\" in text for text in joined):
         return None
     first = _FIRST_SENTENCE.match(joined[0])
     if first:

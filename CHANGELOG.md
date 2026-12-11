@@ -6,6 +6,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Fixed
+- **`generate` no longer writes a file that doesn't parse when text contains
+  quotes.** A `"""` in a `raise` condition, a returned expression, a default
+  value, a comment or a `'''` docstring ended the new docstring early, as did a
+  one-line class summary ending in `"`. A comment containing a Windows path
+  such as `C:\Users` formed an invalid escape. A condition or default holding
+  `"""` is now left out, an author's `"""` is escaped, and a comment holding
+  `"""` or a backslash is not used (it stays in the code).
 - **`generate` writes types as the code has them.** `tuple[int, ...]` became
   `tuple[int, any]`, `Literal['a', 'b']` became `Literal[a, b]`, and
   `Callable[[int], str]` became `Callable[any, str]`, even over a correct

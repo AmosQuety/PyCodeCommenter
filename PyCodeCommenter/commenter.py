@@ -675,7 +675,9 @@ class PyCodeCommenter:
         literal = ast.get_source_segment(self.code, first.value)
         match = _DOCSTRING_LITERAL_RE.match(literal or "")
         if match is None or '"""' in match.group("body"):
-            return value, ""
+            # It is written back between triple double quotes, so any inside
+            # the text must be escaped.
+            return value.replace('"""', '\\"\\"\\"'), ""
         prefix = "r" if "r" in match.group("prefix").lower() else ""
         return inspect.cleandoc(match.group("body")), prefix
 
@@ -1549,10 +1551,12 @@ class PyCodeCommenter:
 
         Returns:
             Optional[str]: The default as written in the source, or ``None``
-                when it is too long to read well inside a description.
+                when it is too long to read well inside a description, or
+                holds a triple quote, which would end the docstring.
         """
         if isinstance(default_node, ast.Constant):
-            return repr(default_node.value)
+            written = repr(default_node.value)
+            return None if '"""' in written else written
         # A signed numeric literal (e.g. -1) parses as UnaryOp(USub, Constant),
         # not a single Constant -- ast only folds the sign into the constant
         # for compile-time optimization, which doesn't apply to a default
@@ -1566,7 +1570,7 @@ class PyCodeCommenter:
             sign = "-" if isinstance(default_node.op, ast.USub) else "+"
             return f"{sign}{default_node.operand.value!r}"
         written = ast.unparse(default_node)
-        if len(written) > _MAX_DEFAULT_CHARS or "\n" in written:
+        if len(written) > _MAX_DEFAULT_CHARS or "\n" in written or '"""' in written:
             return None
         return written
 
